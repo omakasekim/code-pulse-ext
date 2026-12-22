@@ -17,14 +17,15 @@ import {
   JS_SCOPE_SCENARIOS,
   analyzeCommitCadence,
   computeBlastRadius,
+  sanitizeShareState,
+  type ModeId,
 } from "./core/codePulseEngine";
 
-type ModeId = "blast" | "scope" | "cadence";
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export default function App() {
   const initial = useMemo(
-    () => decodeHashState<{ mode: ModeId; presetId: string; rootId: string; batchSize: number; profileId: string }>(),
+    () => sanitizeShareState(decodeHashState()),
     []
   );
 

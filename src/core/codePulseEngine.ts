@@ -128,19 +128,27 @@ export interface BlastResult {
 }
 
 export function computeBlastRadius(preset: BlastPreset, rootId: string): BlastResult {
-  const distances: Record<string, number> = { [rootId]: 0 };
+  // A Map, not an object literal: ids such as "constructor" would otherwise count as already visited.
+  const dist = new Map<string, number>([[rootId, 0]]);
+  const out = new Map<string, string[]>();
+  for (const edge of preset.edges) {
+    const list = out.get(edge.from);
+    if (list) list.push(edge.to);
+    else out.set(edge.from, [edge.to]);
+  }
   const queue: string[] = [rootId];
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    const dist = distances[cur];
-    for (const edge of preset.edges) {
-      if (edge.from === cur && !(edge.to in distances)) {
-        distances[edge.to] = dist + 1;
-        queue.push(edge.to);
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head];
+    const d = dist.get(cur)!;
+    for (const to of out.get(cur) ?? []) {
+      if (!dist.has(to)) {
+        dist.set(to, d + 1);
+        queue.push(to);
       }
     }
   }
-  const affectedNodes = preset.nodes.filter((n) => n.id in distances);
+  const distances: Record<string, number> = Object.assign(Object.create(null), Object.fromEntries(dist));
+  const affectedNodes = preset.nodes.filter((n) => dist.has(n.id));
   const owners = Array.from(new Set(affectedNodes.map((n) => n.owner)));
   return {
     distances,
@@ -317,4 +325,40 @@ export function analyzeCommitCadence(profile: CadenceProfile) {
   const burnoutRisk = Math.min(100, Math.round(afterHoursPct * 1.15 + weekendPct * 1.1 + (profile.busFactor <= 1 ? 22 : 0)));
   const verdict = burnoutRisk >= 65 ? "HIGH BURNOUT / 996 RISK" : burnoutRisk >= 35 ? "ELEVATED CRUNCH" : "HEALTHY CADENCE";
   return { total, afterHoursPct, weekendPct, burnoutRisk, verdict };
+}
+
+export const MODES = ["blast", "scope", "cadence"] as const;
+export type ModeId = (typeof MODES)[number];
+export const BATCH_MIN = 1;
+export const BATCH_MAX = 64;
+
+export interface ShareState {
+  mode?: ModeId;
+  presetId?: string;
+  rootId?: string;
+  batchSize?: number;
+  profileId?: string;
+}
+
+/**
+ * Share links carry state in the URL hash, so anyone can craft one. Only ids that exist are kept, a
+ * root node must belong to the shared preset, and the batch size is clamped to the slider's range.
+ */
+export function sanitizeShareState(raw: unknown): ShareState {
+  if (!raw || typeof raw !== "object") return {};
+  const r = raw as Record<string, unknown>;
+  const out: ShareState = {};
+  if (MODES.includes(r.mode as ModeId)) out.mode = r.mode as ModeId;
+  const preset = BLAST_PRESETS.find((p) => p.id === r.presetId);
+  if (preset) {
+    out.presetId = preset.id;
+    out.rootId = preset.nodes.some((n) => n.id === r.rootId) ? (r.rootId as string) : preset.defaultRoot;
+  } else if (BLAST_PRESETS[0].nodes.some((n) => n.id === r.rootId)) {
+    out.rootId = r.rootId as string;
+  }
+  if (typeof r.batchSize === "number" && Number.isFinite(r.batchSize)) {
+    out.batchSize = Math.min(BATCH_MAX, Math.max(BATCH_MIN, Math.round(r.batchSize)));
+  }
+  if (CADENCE_PROFILES.some((c) => c.id === r.profileId)) out.profileId = r.profileId as string;
+  return out;
 }

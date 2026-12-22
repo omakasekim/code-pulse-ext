@@ -39,6 +39,8 @@ Run tests and production build:
 npm test && npm run build
 ```
 
+Share links (`#state=`) restore only known presets, nodes, profiles and a batch size between 1 and 64. See [CHANGELOG.md](CHANGELOG.md).
+
 ## Plugin Installation
 
 1. **Chrome MV3 Extension (`plugin/`)**: Load `./plugin` unpacked via `chrome://extensions` with Developer Mode enabled.
