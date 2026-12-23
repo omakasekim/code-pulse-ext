@@ -14,10 +14,20 @@ import { WorkbenchShell, decodeHashState, type ExportBundle, type PaletteAction 
 import {
   BLAST_PRESETS,
   CADENCE_PROFILES,
+  CUSTOM_PROFILE_ID,
+  GIT_LOG_COMMAND,
   JS_SCOPE_SCENARIOS,
+  activationMiB,
   analyzeCommitCadence,
+  blastSvg,
+  cadenceSvg,
+  codeowners,
   computeBlastRadius,
+  formatParams,
+  parseCommitLog,
   sanitizeShareState,
+  tensorShape,
+  type CadenceProfile,
   type ModeId,
 } from "./core/codePulseEngine";
 
@@ -29,29 +39,35 @@ export default function App() {
     []
   );
 
-  const [mode, setMode] = useState<ModeId>(initial?.mode ?? "blast");
-  const [presetId, setPresetId] = useState<string>(initial?.presetId ?? BLAST_PRESETS[0].id);
+  const [mode, setMode] = useState<ModeId>(initial.mode ?? "blast");
+  const [presetId, setPresetId] = useState<string>(initial.presetId ?? BLAST_PRESETS[0].id);
   const preset = useMemo(() => BLAST_PRESETS.find((p) => p.id === presetId) ?? BLAST_PRESETS[0], [presetId]);
-  const [rootId, setRootId] = useState<string>(initial?.rootId ?? preset.defaultRoot);
-  const [batchSize, setBatchSize] = useState<number>(initial?.batchSize ?? 16);
+  const [rootId, setRootId] = useState<string>(initial.rootId ?? preset.defaultRoot);
+  const [batchSize, setBatchSize] = useState<number>(initial.batchSize ?? 16);
 
   // Mode 2: JS Scope X-Ray
-  const [scenarioId, setScenarioId] = useState<string>(JS_SCOPE_SCENARIOS[0].id);
+  const [scenarioId, setScenarioId] = useState<string>(initial.scenarioId ?? JS_SCOPE_SCENARIOS[0].id);
   const [stepIdx, setStepIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
 
   // Mode 3: Commit Cadence
-  const [profileId, setProfileId] = useState<string>(initial?.profileId ?? CADENCE_PROFILES[1].id);
+  const [profileId, setProfileId] = useState<string>(initial.profileId ?? CADENCE_PROFILES[1].id);
+  const [custom, setCustom] = useState<CadenceProfile | null>(initial.custom ?? null);
+  const [logText, setLogText] = useState("");
+  const [importNote, setImportNote] = useState("");
+  const profiles = useMemo(() => (custom ? [...CADENCE_PROFILES, custom] : CADENCE_PROFILES), [custom]);
 
   const blast = useMemo(() => computeBlastRadius(preset, rootId), [preset, rootId]);
   const scenario = useMemo(() => JS_SCOPE_SCENARIOS.find((s) => s.id === scenarioId) ?? JS_SCOPE_SCENARIOS[0], [scenarioId]);
   const currentFrame = scenario.frames[Math.min(stepIdx, scenario.frames.length - 1)];
-  const profile = useMemo(() => CADENCE_PROFILES.find((p) => p.id === profileId) ?? CADENCE_PROFILES[0], [profileId]);
+  const profile = useMemo(() => profiles.find((p) => p.id === profileId) ?? profiles[0], [profiles, profileId]);
   const cadence = useMemo(() => analyzeCommitCadence(profile), [profile]);
 
-  const totalTensorVramMb = useMemo(() => {
+  const most = Math.max(1, ...profile.matrix.flat());
+
+  const totalActivationMiB = useMemo(() => {
     if (!preset.isTensor) return 0;
-    return preset.nodes.reduce((acc, n) => acc + (n.vramPerBatchMb ?? 0) * batchSize, 0);
+    return preset.nodes.reduce((acc, n) => acc + activationMiB(n, batchSize), 0);
   }, [preset, batchSize]);
 
   useEffect(() => {
@@ -79,54 +95,38 @@ export default function App() {
     setRootId(p.defaultRoot);
   };
 
-  const renderSvgExport = () => {
-    if (mode === "cadence") {
-      return `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="90" viewBox="0 0 520 90">
-        <rect width="520" height="90" rx="12" fill="#0F172A" stroke="#1E293B"/>
-        <text x="20" y="34" fill="#F8FAFC" font-family="Inter,sans-serif" font-size="14" font-weight="700">code-pulse-ext · ${profile.name}</text>
-        <text x="20" y="58" fill="#FB7185" font-family="JetBrains Mono,monospace" font-size="12">${cadence.verdict} · Risk ${cadence.burnoutRisk}/100 · Bus Factor ${profile.busFactor}</text>
-      </svg>`;
+  const togglePlay = () => {
+    if (!playing && stepIdx >= scenario.frames.length - 1) setStepIdx(0);
+    setPlaying((p) => !p);
+  };
+
+  const importLog = () => {
+    const parsed = parseCommitLog(logText);
+    if (parsed.commits === 0) {
+      setImportNote("No commits recognised. Paste the output of the command as it is.");
+      return;
     }
-    const edges = preset.edges
-      .map((e) => {
-        const a = preset.nodes.find((n) => n.id === e.from);
-        const b = preset.nodes.find((n) => n.id === e.to);
-        if (!a || !b) return "";
-        const hot = e.from in blast.distances && e.to in blast.distances;
-        return `<line x1="${a.x + 158}" y1="${a.y + 38}" x2="${b.x}" y2="${b.y + 38}" stroke="${hot ? "#F43F5E" : "#334155"}" stroke-width="${hot ? 2.4 : 1.5}"/>`;
-      })
-      .join("");
-    const nodes = preset.nodes
-      .map((n) => {
-        const hop = blast.distances[n.id];
-        const color = hop === 0 ? "#F43F5E" : hop === 1 ? "#F59E0B" : hop !== undefined ? "#38BDF8" : "#334155";
-        return `<g transform="translate(${n.x},${n.y})">
-          <rect width="158" height="76" rx="10" fill="#0F172A" stroke="${color}" stroke-width="2"/>
-          <text x="12" y="26" fill="#F8FAFC" font-family="Inter,sans-serif" font-size="11.5" font-weight="700">${n.label}</text>
-          <text x="12" y="45" fill="#94A3B8" font-family="JetBrains Mono,monospace" font-size="9.5">${n.meta}</text>
-          <text x="12" y="63" fill="${color}" font-family="JetBrains Mono,monospace" font-size="9.5">${hop !== undefined ? `HOP H${hop}` : "ISOLATED"}</text>
-        </g>`;
-      })
-      .join("");
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="980" height="450" viewBox="0 0 980 450"><rect width="980" height="450" fill="#070B14"/>${edges}${nodes}</svg>`;
+    setCustom(parsed.profile);
+    setProfileId(CUSTOM_PROFILE_ID);
+    setImportNote(`${parsed.commits} commits by ${parsed.authors} authors${parsed.skippedLines ? `, ${parsed.skippedLines} other lines skipped` : ""}`);
   };
 
   const exportBundle: ExportBundle = {
-    filenameBase: `code-pulse-${preset.id}`,
-    svg: renderSvgExport,
+    filenameBase: `code-pulse-${mode === "blast" ? preset.id : mode === "scope" ? scenario.id : profile.id}`,
+    svg: mode === "blast" ? () => blastSvg(preset, blast) : mode === "cadence" ? () => cadenceSvg(profile) : undefined,
     markdown: () =>
       [
         `# code-pulse-ext Impact & Health Report`,
         ``,
-        `- **Graph Preset:** ${preset.name} (\`${preset.ecosystem}\`)`,
+        `- **Example graph:** ${preset.name} (\`${preset.ecosystem}\`)`,
         `- **Blast Origin:** \`${rootId}\` → ${blast.affectedCount}/${preset.nodes.length} nodes affected (${blast.blastPct}%)`,
         `- **Owners / Review Teams:** ${blast.owners.join(", ")}`,
-        `- **Team Cadence (${profile.name}):** ${cadence.verdict} (${cadence.burnoutRisk}/100 risk, ${cadence.afterHoursPct}% after-hours)`,
+        `- **Commit cadence (${profile.name}${profile.id === CUSTOM_PROFILE_ID ? "" : ", example data"}):** ${cadence.verdict} (${cadence.burnoutRisk}/100 risk, ${cadence.afterHoursPct}% after-hours)`,
       ].join("\n"),
-    json: () => ({ presetId: preset.id, rootId, blast, batchSize, totalTensorVramMb, profile: profile.id, cadence }),
+    json: () => ({ presetId: preset.id, rootId, blast, batchSize, ...(preset.isTensor ? { totalActivationMiB } : {}), profile: profile.id, cadence }),
     codeLabel: "CODEOWNERS Snippet",
     codeExt: "txt",
-    code: () => blast.owners.map((o) => `* ${o}`).join("\n"),
+    code: mode === "blast" && preset.hasReviewers ? () => codeowners(preset, blast) : undefined,
   };
 
   const paletteActions: PaletteAction[] = [
@@ -166,24 +166,24 @@ export default function App() {
       onModeChange={(id) => setMode(id as ModeId)}
       actions={paletteActions}
       exportBundle={exportBundle}
-      getShareState={() => ({ mode, presetId, rootId, batchSize, profileId })}
+      getShareState={() => ({ mode, presetId, rootId, batchSize, profileId, scenarioId, ...(profileId === CUSTOM_PROFILE_ID && custom ? { custom: { matrix: custom.matrix, busFactor: custom.busFactor, topAuthorSharePct: custom.topAuthorSharePct } } : {}) })}
       onResetView={() => {
         setRootId(preset.defaultRoot);
         setBatchSize(16);
       }}
-      onTogglePlay={() => mode === "scope" && setPlaying((p) => !p)}
-      onStep={(dir) => mode === "scope" && setStepIdx((s) => Math.max(0, Math.min(scenario.frames.length - 1, s + dir)))}
+      onTogglePlay={mode === "scope" ? togglePlay : undefined}
+      onStep={mode === "scope" ? (dir) => setStepIdx((s) => Math.max(0, Math.min(scenario.frames.length - 1, s + dir))) : undefined}
       headerExtra={
         <div className="hidden items-center gap-2 rounded-lg border border-[#1E293B] bg-[#070B14] px-2.5 py-1 font-mono text-[11px] lg:flex">
           <span className="text-rose-400">{blast.blastPct}% blast</span>
           <span className="text-slate-600">·</span>
-          <span className="text-amber-300">{blast.owners.length} owners</span>
+          <span className="text-amber-300">{blast.affectedCount} nodes</span>
         </div>
       }
     >
       {mode === "blast" && (
-        <div className="flex flex-1 overflow-hidden">
-          <div className="flex flex-1 flex-col overflow-hidden">
+        <div className="flex flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+          <div className="flex shrink-0 flex-col overflow-hidden lg:flex-1 lg:shrink">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] bg-[#0B1120] px-4 py-2">
               <div className="flex flex-wrap gap-1.5">
                 {BLAST_PRESETS.map((p) => (
@@ -203,8 +203,9 @@ export default function App() {
               </div>
               {preset.isTensor && (
                 <div className="flex items-center gap-2 font-mono text-xs">
-                  <span className="text-slate-400">Batch Size:</span>
+                  <label htmlFor="batch" className="text-slate-400">Batch Size:</label>
                   <input
+                    id="batch"
                     type="range"
                     min={1}
                     max={64}
@@ -213,7 +214,7 @@ export default function App() {
                     onChange={(e) => setBatchSize(Number(e.target.value))}
                     className="w-28 accent-rose-500"
                   />
-                  <span className="text-cyan-300">B={batchSize} ({(totalTensorVramMb / 1024).toFixed(2)} GB)</span>
+                  <span className="text-cyan-300">B={batchSize} ({totalActivationMiB.toFixed(1)} MiB)</span>
                 </div>
               )}
             </div>
@@ -230,7 +231,7 @@ export default function App() {
                   const a = preset.nodes.find((n) => n.id === e.from);
                   const b = preset.nodes.find((n) => n.id === e.to);
                   if (!a || !b) return null;
-                  const x1 = a.x + 162;
+                  const x1 = a.x + 174;
                   const y1 = a.y + 40;
                   const x2 = b.x;
                   const y2 = b.y + 40;
@@ -260,10 +261,16 @@ export default function App() {
                       key={node.id}
                       transform={`translate(${node.x}, ${node.y})`}
                       onClick={() => setRootId(node.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") setRootId(node.id);
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${node.label}: ${hop === undefined ? "not affected" : hop === 0 ? "origin" : `hop ${hop}`}`}
                       className="cursor-pointer"
                     >
                       <rect
-                        width="162"
+                        width="174"
                         height="82"
                         rx="12"
                         fill={hop === 0 ? "#241122" : "#0F172A"}
@@ -272,16 +279,16 @@ export default function App() {
                       />
                       <text x="12" y="24" fill="#F8FAFC" fontSize="11.5" fontWeight="700">{node.label}</text>
                       <text x="12" y="42" fill="#94A3B8" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
-                        {node.shapeFormula ? node.shapeFormula(batchSize) : node.meta}
+                        {node.dims ? tensorShape(node, batchSize) : node.meta}
                       </text>
                       <text x="12" y="60" fill={color} fontSize="9.5" fontFamily="JetBrains Mono, monospace" fontWeight="600">
-                        {node.vramPerBatchMb
-                          ? `${(node.vramPerBatchMb * batchSize).toLocaleString()} MB · ${node.baseParamsM}M`
+                        {node.dims
+                          ? `${activationMiB(node, batchSize).toLocaleString("en-US")} MiB · ${formatParams(node.params ?? 0)}`
                           : hop === 0
                             ? "● ORIGIN MUTATION (H0)"
                             : hop !== undefined
                               ? `↳ WAVE H${hop} IMPACT`
-                              : "○ ISOLATED"}
+                              : "○ NOT AFFECTED"}
                       </text>
                     </g>
                   );
@@ -290,11 +297,12 @@ export default function App() {
             </div>
           </div>
 
-          <aside className="w-80 shrink-0 overflow-y-auto border-l border-[#1E293B] bg-[#0F172A] p-4 space-y-4">
+          <aside className="w-full shrink-0 border-l lg:w-80 lg:overflow-y-auto border-[#1E293B] bg-[#0F172A] p-4 space-y-4">
             <div>
               <div className="font-mono text-[10px] uppercase text-rose-400">{preset.ecosystem}</div>
               <h2 className="mt-1 text-sm font-bold text-slate-50">{preset.name}</h2>
               <p className="mt-1 text-xs text-slate-300">{preset.description}</p>
+              <p className="mt-1 text-[11px] text-slate-400">An example graph, drawn by hand. For your own JavaScript or TypeScript project use <code>node plugin/cli.mjs blast FILE</code>.</p>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 font-mono text-xs">
@@ -310,7 +318,7 @@ export default function App() {
 
             <div className="rounded-xl border border-[#1E293B] bg-[#070B14] p-3">
               <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-cyan-400">
-                <Zap className="h-3.5 w-3.5" /> Required Owners / Files
+                <Zap className="h-3.5 w-3.5" /> {preset.hasReviewers ? "Review lists" : preset.isTensor ? "Layers" : "Files"}
               </div>
               <div className="mt-2 space-y-1.5 font-mono text-[11px] text-slate-200">
                 {blast.owners.map((owner) => (
@@ -344,12 +352,12 @@ export default function App() {
                   ))}
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <button type="button" onClick={() => setStepIdx((i) => Math.max(0, i - 1))} className="rounded-lg border border-[#1E293B] bg-[#070B14] p-1.5 text-slate-300"><SkipBack className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => setPlaying((p) => !p)} className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-200">
+                  <button type="button" aria-label="Previous step" onClick={() => setStepIdx((i) => Math.max(0, i - 1))} className="rounded-lg border border-[#1E293B] bg-[#070B14] p-1.5 text-slate-300"><SkipBack className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={togglePlay} className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-200">
                     {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                     {playing ? "Pause" : "Step Play"}
                   </button>
-                  <button type="button" onClick={() => setStepIdx((i) => Math.min(scenario.frames.length - 1, i + 1))} className="rounded-lg border border-[#1E293B] bg-[#070B14] p-1.5 text-slate-300"><SkipForward className="h-3.5 w-3.5" /></button>
+                  <button type="button" aria-label="Next step" onClick={() => setStepIdx((i) => Math.min(scenario.frames.length - 1, i + 1))} className="rounded-lg border border-[#1E293B] bg-[#070B14] p-1.5 text-slate-300"><SkipForward className="h-3.5 w-3.5" /></button>
                 </div>
               </div>
 
@@ -408,7 +416,7 @@ export default function App() {
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1E293B] bg-[#0F172A] p-4">
             <div className="flex flex-wrap gap-1.5">
-              {CADENCE_PROFILES.map((p) => (
+              {profiles.map((p) => (
                 <button
                   key={p.id}
                   type="button"
@@ -441,7 +449,7 @@ export default function App() {
             </div>
             <div className="rounded-xl border border-[#1E293B] bg-[#0F172A] p-3.5">
               <div className="font-mono text-[10px] uppercase text-slate-400">Bus Factor</div>
-              <div className="mt-1 font-mono text-lg font-bold text-cyan-300">{profile.busFactor} engineers</div>
+              <div className="mt-1 font-mono text-lg font-bold text-cyan-300">{profile.busFactor} {profile.busFactor === 1 ? "author" : "authors"}</div>
             </div>
             <div className="rounded-xl border border-[#1E293B] bg-[#0F172A] p-3.5">
               <div className="font-mono text-[10px] uppercase text-slate-400">Top Author Share</div>
@@ -452,7 +460,7 @@ export default function App() {
           <div className="rounded-2xl border border-[#1E293B] bg-[#0F172A] p-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-100">7 × 24 Commit Density & 996 Crunch Heatmap</h3>
-              <span className="font-mono text-[11px] text-slate-400">{cadence.total} sampled commits (local hour 00..23)</span>
+              <span className="font-mono text-[11px] text-slate-400">{cadence.total} commits{profile.id === CUSTOM_PROFILE_ID ? "" : " (example data)"}, author's local hour</span>
             </div>
             <div className="mt-4 overflow-x-auto">
               <div className="min-w-[680px] space-y-1.5">
@@ -470,17 +478,17 @@ export default function App() {
                       const bg =
                         count === 0
                           ? "bg-[#070B14]"
-                          : isRiskHour && count >= 3
+                          : isRiskHour && count / most >= 0.375
                             ? "bg-rose-500/80"
-                            : count >= 7
+                            : count / most >= 0.875
                               ? "bg-amber-400/85"
-                              : count >= 4
+                              : count / most >= 0.5
                                 ? "bg-emerald-500/75"
                                 : "bg-emerald-500/30";
                       return (
                         <div
                           key={hrIdx}
-                          title={`${DAYS[dayIdx]} ${String(hrIdx).padStart(2, "0")}:00 — ${count} commits`}
+                          title={`${DAYS[dayIdx]} ${String(hrIdx).padStart(2, "0")}:00 — ${count} ${count === 1 ? "commit" : "commits"}`}
                           className={`h-7 rounded border border-[#1E293B]/70 ${bg}`}
                         />
                       );
@@ -489,6 +497,29 @@ export default function App() {
                 ))}
               </div>
             </div>
+          </div>
+
+          <div className="rounded-2xl border border-[#1E293B] bg-[#0F172A] p-4">
+            <h3 className="text-sm font-bold text-slate-100">Use your own repository</h3>
+            <p className="mt-1 text-xs text-slate-300">
+              Paste the output of <code className="rounded bg-[#070B14] px-1.5 py-0.5 text-cyan-300">{GIT_LOG_COMMAND}</code>. It stays in this browser tab; a share link carries the hourly counts, never names.
+            </p>
+            <textarea
+              aria-label="Output of git log"
+              value={logText}
+              onChange={(e) => setLogText(e.target.value)}
+              rows={4}
+              spellCheck={false}
+              placeholder={"2026-12-24T09:15:00+09:00\tAda"}
+              className="mt-3 w-full rounded-xl border border-[#1E293B] bg-[#070B14] p-3 font-mono text-[11px] text-slate-200"
+            />
+            <div className="mt-2 flex items-center gap-3">
+              <button type="button" onClick={importLog} className="rounded-lg border border-rose-500/50 bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-200">Analyse</button>
+              <span role="status" className="text-xs text-slate-300">{importNote}</span>
+            </div>
+            <p className="mt-3 text-[11px] text-slate-400">
+              Risk = 1.15 x after-hours share (before 08:00 or from 20:00) + 1.1 x weekend share, plus 22 when the bus factor is 1, at most 100. From 35 elevated, from 65 high. This is a rule of thumb, not a medical or statistical measure. Bus factor: the fewest authors who made at least half of the commits.
+            </p>
           </div>
         </div>
       )}

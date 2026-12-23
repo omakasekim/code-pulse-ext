@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "private": false,
   "type": "module",
-  "description": "React/Vue/Linux/Flutter/TensorFlow blast-radius dependency graph, JS scope/closure/prototype X-Ray, and commit cadence burnout heatmap",
+  "description": "What a change reaches in a JavaScript or TypeScript project, commit hours and bus factor from the git log, and stepped lessons on JS scopes",
   "license": "MIT",
   "scripts": {
     "dev": "vite",

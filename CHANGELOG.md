@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- The command line tool now does something: `blast FILE` lists the JavaScript or TypeScript files that import a file, directly or through others, and `cadence` computes the 7 x 24 commit hours, bus factor and burnout score of a repository. Before, it printed the branch name and a link. The import scanner agrees with the TypeScript parser on 4,900 files with 13,300 imports.
+- Cadence view: paste a git log to see your own repository. Share links carry the hourly counts, never names.
+
+### Fixed
+- SVG export of the React and Vue graph was not valid XML (`<NavHeader />` in a label), so the file did not open and the PNG export produced nothing.
+- Tensor view: the memory and several weight counts were made up (12 MB for a 1 MiB embedding output, 12.6M weights for a 4.2M attention layer). They are now computed from the shapes.
+- The CODEOWNERS export wrote `* owner` for each owner, of which only the last one counts, and used file names and cut-off addresses as owners. It now has one line per file with the full list address, and is offered only for the Linux graph. Two kernel paths were wrong.
+- Burnout score: computed from rounded shares, which could move it across a limit. A repository without commits was called healthy; below 30 commits there is no verdict now.
+- Scope lesson: `this` at the top level of a module is `undefined`, not `globalThis`. Play at the last step starts again.
+- Example graphs and profiles are marked as examples.
+- Extension: asks only for `storage` (was also `activeTab` and access to github.com), counts repositories instead of links, stays away when there are none, and follows GitHub's in-page navigation. Its description says what it does.
+- Ctrl+R and Cmd+1 triggered the app's own shortcuts; Share and PNG export reported success even when they failed.
+- Graph nodes can be reached with the keyboard, and the page is usable on a phone.
+
 ## [1.1.0] - 2026-12-22
 
 ### Fixed

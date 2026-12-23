@@ -5,10 +5,23 @@ export interface PulseNode {
   owner: string;
   x: number;
   y: number;
-  baseParamsM?: number;
-  shapeFormula?: (batch: number) => string;
-  vramPerBatchMb?: number;
+  /** Trainable weights of the layer, counted without biases. */
+  params?: number;
+  /** Dimensions of the layer's output for a batch size. */
+  dims?: (batch: number) => number[];
+  bytesPerValue?: number;
 }
+
+export const tensorShape = (node: PulseNode, batch: number) => `[${node.dims?.(batch).join(", ") ?? ""}]`;
+
+/** Memory of the layer's output tensor alone, in MiB. */
+export function activationMiB(node: PulseNode, batch: number): number {
+  if (!node.dims) return 0;
+  return (node.dims(batch).reduce((a, b) => a * b, 1) * (node.bytesPerValue ?? 2)) / 2 ** 20;
+}
+
+const count = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1, notation: "compact" });
+export const formatParams = (params: number) => count.format(params);
 
 export interface BlastPreset {
   id: string;
@@ -16,6 +29,8 @@ export interface BlastPreset {
   ecosystem: string;
   description: string;
   isTensor?: boolean;
+  /** The owners are review contacts for the file named in the label, so a CODEOWNERS file can be made. */
+  hasReviewers?: boolean;
   defaultRoot: string;
   nodes: PulseNode[];
   edges: Array<{ from: string; to: string; label: string }>;
@@ -54,15 +69,16 @@ export const BLAST_PRESETS: BlastPreset[] = [
     name: "Linux Kernel MAINTAINERS",
     ecosystem: "torvalds/linux",
     description: "Inspect subsystem blast radius and required MAINTAINERS sign-offs when modifying core kernel headers or allocators.",
+    hasReviewers: true,
     defaultRoot: "mm-page",
     nodes: [
       { id: "mm-page", label: "mm/page_alloc.c", meta: "Buddy Allocator", owner: "linux-mm@kvack.org", x: 60, y: 195 },
-      { id: "skbuff", label: "net/core/skbuff.c", meta: "Packet Buffers", owner: "netdev@vger.kernel", x: 300, y: 80 },
-      { id: "ext4", label: "fs/ext4/inode.c", meta: "Page Cache I/O", owner: "linux-ext4@vger", x: 300, y: 205 },
-      { id: "sched", label: "kernel/sched/fair.c", meta: "EEVDF Scheduler", owner: "sched-maintainers", x: 300, y: 335 },
-      { id: "tcp", label: "net/ipv4/tcp_output", meta: "Zero-Copy TX", owner: "netdev@vger.kernel", x: 560, y: 80 },
-      { id: "nvme", label: "drivers/nvme/core.c", meta: "DMA Scatter-Gather", owner: "linux-nvme@lists", x: 560, y: 205 },
-      { id: "io-uring", label: "io_uring/rw.c", meta: "Async Ring SQE", owner: "io-uring@vger", x: 785, y: 150 },
+      { id: "skbuff", label: "net/core/skbuff.c", meta: "Packet Buffers", owner: "netdev@vger.kernel.org", x: 300, y: 80 },
+      { id: "ext4", label: "fs/ext4/inode.c", meta: "Page Cache I/O", owner: "linux-ext4@vger.kernel.org", x: 300, y: 205 },
+      { id: "sched", label: "kernel/sched/fair.c", meta: "EEVDF Scheduler", owner: "linux-kernel@vger.kernel.org", x: 300, y: 335 },
+      { id: "tcp", label: "net/ipv4/tcp_output.c", meta: "Zero-Copy TX", owner: "netdev@vger.kernel.org", x: 560, y: 80 },
+      { id: "nvme", label: "drivers/nvme/host/core.c", meta: "DMA Scatter-Gather", owner: "linux-nvme@lists.infradead.org", x: 560, y: 205 },
+      { id: "io-uring", label: "io_uring/rw.c", meta: "Async Ring SQE", owner: "io-uring@vger.kernel.org", x: 785, y: 150 },
     ],
     edges: [
       { from: "mm-page", to: "skbuff", label: "alloc_pages" },
@@ -100,15 +116,15 @@ export const BLAST_PRESETS: BlastPreset[] = [
     id: "tensorflow-graph",
     name: "TensorFlow / Transformer Shapes",
     ecosystem: "tensorflow/tensorflow · pytorch",
-    description: "Adjust batch size to inspect live layer-by-layer tensor dimensions, parameter budgets, and FP16 activation VRAM.",
+    description: "One transformer block, 512 tokens, width 1024. Adjust the batch size to see output shapes, weights and the memory of each output tensor (FP16, logits FP32).",
     isTensor: true,
     defaultRoot: "embed",
     nodes: [
-      { id: "embed", label: "TokenEmbedding", meta: "Vocab 32k → 1024", owner: "tf.keras.layers", x: 55, y: 195, baseParamsM: 32.8, shapeFormula: (b) => `[${b}, 512, 1024]`, vramPerBatchMb: 12 },
-      { id: "attn", label: "MultiHeadAttention", meta: "16 Heads · QKV", owner: "tf.nn.scaled_dot", x: 295, y: 110, baseParamsM: 12.6, shapeFormula: (b) => `[${b}, 16, 512, 64]`, vramPerBatchMb: 46 },
-      { id: "norm", label: "RMSNorm + Residual", meta: "Fused Kernel", owner: "xla/fusion", x: 295, y: 290, baseParamsM: 0.4, shapeFormula: (b) => `[${b}, 512, 1024]`, vramPerBatchMb: 10 },
-      { id: "ffn", label: "SwiGLU FFN", meta: "1024 → 4096 → 1024", owner: "tf.keras.Dense", x: 550, y: 195, baseParamsM: 37.7, shapeFormula: (b) => `[${b}, 512, 4096]`, vramPerBatchMb: 52 },
-      { id: "logits", label: "LM Head Softmax", meta: "FP32 Loss Cast", owner: "tf.nn.softmax", x: 785, y: 195, baseParamsM: 32.8, shapeFormula: (b) => `[${b}, 512, 32000]`, vramPerBatchMb: 64 },
+      { id: "embed", label: "TokenEmbedding", meta: "Vocab 32,000 → 1024", owner: "tf.keras.layers.Embedding", x: 55, y: 195, params: 32_000 * 1024, dims: (b) => [b, 512, 1024] },
+      { id: "attn", label: "MultiHeadAttention", meta: "16 heads · Q K V O", owner: "tf.keras.layers.MultiHeadAttention", x: 295, y: 110, params: 4 * 1024 * 1024, dims: (b) => [b, 16, 512, 64] },
+      { id: "norm", label: "RMSNorm + Residual", meta: "One scale per channel", owner: "tf.keras.layers.RMSNormalization", x: 295, y: 290, params: 1024, dims: (b) => [b, 512, 1024] },
+      { id: "ffn", label: "SwiGLU FFN", meta: "1024 → 4096 → 1024", owner: "tf.keras.layers.Dense (3 kernels)", x: 550, y: 195, params: 3 * 1024 * 4096, dims: (b) => [b, 512, 4096] },
+      { id: "logits", label: "LM Head Softmax", meta: "FP32 logits", owner: "tf.nn.softmax", x: 785, y: 195, params: 1024 * 32_000, dims: (b) => [b, 512, 32_000], bytesPerValue: 4 },
     ],
     edges: [
       { from: "embed", to: "attn", label: "FP16" },
@@ -127,7 +143,12 @@ export interface BlastResult {
   owners: string[];
 }
 
-export function computeBlastRadius(preset: BlastPreset, rootId: string): BlastResult {
+export interface BlastGraph {
+  nodes: Array<{ id: string; owner: string }>;
+  edges: Array<{ from: string; to: string }>;
+}
+
+export function computeBlastRadius(preset: BlastGraph, rootId: string): BlastResult {
   // A Map, not an object literal: ids such as "constructor" would otherwise count as already visited.
   const dist = new Map<string, number>([[rootId, 0]]);
   const out = new Map<string, string[]>();
@@ -242,7 +263,7 @@ export const JS_SCOPE_SCENARIOS: JsScopeScenario[] = [
         line: 2,
         title: "Object.create(proto) Link",
         explanation: "Creates empty object dev whose internal [[Prototype]] slot points directly to proto.",
-        thisBinding: "globalThis",
+        thisBinding: "undefined (module top level)",
         scopes: [{ name: "Module Scope", bindings: ["proto: 0x10", "dev: 0x20"] }],
         heap: ["0x10 proto: { greet: fn }", "0x20 dev: { [[Prototype]]: 0x10 }"],
       },
@@ -308,6 +329,49 @@ export const CADENCE_PROFILES: CadenceProfile[] = [
   { id: "solo-hero", name: "Bus-Factor-1 Maintainer", ecosystem: "Maintainer Risk", busFactor: 1, topAuthorSharePct: 87, matrix: makeMatrix("solo") },
 ];
 
+/** The weekday and hour are the author's own local time, which is what git records. */
+export function parseCommitLog(text: string): { profile: CadenceProfile; commits: number; authors: number; skippedLines: number } {
+  const matrix = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
+  const byAuthor = new Map<string, number>();
+  let commits = 0;
+  let skippedLines = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim() === "") continue;
+    const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):\d\d:\d\d(?:Z|[+-]\d\d:\d\d)\t(.*)$/.exec(line);
+    const date = m && new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    if (!m || !date || date.getUTCDate() !== Number(m[3]) || Number(m[4]) > 23) {
+      skippedLines++;
+      continue;
+    }
+    matrix[(date.getUTCDay() + 6) % 7][Number(m[4])]++;
+    const author = m[5].trim() || "(no name)";
+    byAuthor.set(author, (byAuthor.get(author) ?? 0) + 1);
+    commits++;
+  }
+  const counts = [...byAuthor.values()].sort((a, b) => b - a);
+  let busFactor = 0;
+  for (let covered = 0; covered * 2 < commits; busFactor++) covered += counts[busFactor];
+  return {
+    profile: {
+      id: CUSTOM_PROFILE_ID,
+      name: "Your git log",
+      ecosystem: "Imported",
+      busFactor,
+      topAuthorSharePct: commits ? Math.round((counts[0] / commits) * 100) : 0,
+      matrix,
+    },
+    commits,
+    authors: byAuthor.size,
+    skippedLines,
+  };
+}
+
+export const CUSTOM_PROFILE_ID = "custom";
+export const GIT_LOG_COMMAND = "git log --no-merges --format='%aI%x09%aN'";
+
+/** Below this a single evening decides the score. */
+export const MIN_COMMITS = 30;
+
 export function analyzeCommitCadence(profile: CadenceProfile) {
   let total = 0;
   let afterHours = 0;
@@ -320,11 +384,51 @@ export function analyzeCommitCadence(profile: CadenceProfile) {
       if (h < 8 || h >= 20) afterHours += v;
     }
   }
-  const afterHoursPct = total ? Math.round((afterHours / total) * 100) : 0;
-  const weekendPct = total ? Math.round((weekend / total) * 100) : 0;
-  const burnoutRisk = Math.min(100, Math.round(afterHoursPct * 1.15 + weekendPct * 1.1 + (profile.busFactor <= 1 ? 22 : 0)));
-  const verdict = burnoutRisk >= 65 ? "HIGH BURNOUT / 996 RISK" : burnoutRisk >= 35 ? "ELEVATED CRUNCH" : "HEALTHY CADENCE";
-  return { total, afterHoursPct, weekendPct, burnoutRisk, verdict };
+  if (total === 0) return { total, afterHoursPct: 0, weekendPct: 0, burnoutRisk: 0, verdict: "NO COMMITS" };
+  // Shares are rounded for display only, so rounding cannot move the score across a limit.
+  const afterHoursShare = (afterHours / total) * 100;
+  const weekendShare = (weekend / total) * 100;
+  const score = Math.min(100, afterHoursShare * 1.15 + weekendShare * 1.1 + (profile.busFactor <= 1 ? 22 : 0));
+  const burnoutRisk = Math.floor(score + 1e-9);
+  const verdict = total < MIN_COMMITS ? "TOO FEW COMMITS TO JUDGE" : burnoutRisk >= 65 ? "HIGH BURNOUT / 996 RISK" : burnoutRisk >= 35 ? "ELEVATED CRUNCH" : "HEALTHY CADENCE";
+  return { total, afterHoursPct: Math.round(afterHoursShare), weekendPct: Math.round(weekendShare), burnoutRisk, verdict };
+}
+
+export const escapeXml = (text: string) =>
+  text
+    // Characters that XML 1.0 does not allow at all, even escaped.
+    .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+export function blastSvg(preset: BlastPreset, blast: BlastResult): string {
+  const at = new Map(preset.nodes.map((n) => [n.id, n]));
+  const edges = preset.edges
+    .map((e) => {
+      const a = at.get(e.from);
+      const b = at.get(e.to);
+      if (!a || !b) return "";
+      const hot = e.from in blast.distances && e.to in blast.distances;
+      return `<line x1="${a.x + 174}" y1="${a.y + 38}" x2="${b.x}" y2="${b.y + 38}" stroke="${hot ? "#F43F5E" : "#334155"}" stroke-width="${hot ? 2.4 : 1.5}"/>`;
+    })
+    .join("");
+  const nodes = preset.nodes
+    .map((n) => {
+      const hop = blast.distances[n.id];
+      const color = hop === 0 ? "#F43F5E" : hop === 1 ? "#F59E0B" : hop !== undefined ? "#38BDF8" : "#334155";
+      return `<g transform="translate(${n.x},${n.y})"><rect width="174" height="76" rx="10" fill="#0F172A" stroke="${color}" stroke-width="2"/><text x="12" y="26" fill="#F8FAFC" font-family="Inter,sans-serif" font-size="11.5" font-weight="700">${escapeXml(n.label)}</text><text x="12" y="45" fill="#94A3B8" font-family="JetBrains Mono,monospace" font-size="9.5">${escapeXml(n.meta)}</text><text x="12" y="63" fill="${hop === undefined ? "#94A3B8" : color}" font-family="JetBrains Mono,monospace" font-size="9.5">${hop !== undefined ? `HOP H${hop}` : "NOT AFFECTED"}</text></g>`;
+    })
+    .join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="980" height="450" viewBox="0 0 980 450"><rect width="980" height="450" fill="#070B14"/>${edges}${nodes}</svg>`;
+}
+
+export function cadenceSvg(profile: CadenceProfile): string {
+  const c = analyzeCommitCadence(profile);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="560" height="90" viewBox="0 0 560 90"><rect width="560" height="90" rx="12" fill="#0F172A" stroke="#1E293B"/><text x="20" y="34" fill="#F8FAFC" font-family="Inter,sans-serif" font-size="14" font-weight="700">code-pulse-ext · ${escapeXml(profile.name)}</text><text x="20" y="58" fill="#FB7185" font-family="JetBrains Mono,monospace" font-size="12">${c.verdict} · Risk ${c.burnoutRisk}/100 · Bus Factor ${profile.busFactor}</text></svg>`;
+}
+
+/** One line per affected file. A list of "* owner" lines would not work: in CODEOWNERS only the last match counts. */
+export function codeowners(preset: BlastPreset, blast: BlastResult): string {
+  return preset.nodes.filter((n) => n.id in blast.distances).map((n) => `/${n.label} ${n.owner}`).join("\n") + "\n";
 }
 
 export const MODES = ["blast", "scope", "cadence"] as const;
@@ -338,6 +442,18 @@ export interface ShareState {
   rootId?: string;
   batchSize?: number;
   profileId?: string;
+  scenarioId?: string;
+  custom?: CadenceProfile;
+}
+
+/** Imported counts travel in the link without author names. */
+function sanitizeCustomProfile(raw: unknown): CadenceProfile | undefined {
+  const r = raw as { matrix?: unknown; busFactor?: unknown; topAuthorSharePct?: unknown } | null | undefined;
+  const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 1e9;
+  if (!r || !isCount(r.busFactor) || !isCount(r.topAuthorSharePct) || r.topAuthorSharePct > 100) return undefined;
+  if (!Array.isArray(r.matrix) || r.matrix.length !== 7) return undefined;
+  if (!r.matrix.every((row) => Array.isArray(row) && row.length === 24 && row.every(isCount))) return undefined;
+  return { id: CUSTOM_PROFILE_ID, name: "Imported git log", ecosystem: "Imported", busFactor: r.busFactor, topAuthorSharePct: r.topAuthorSharePct, matrix: r.matrix as number[][] };
 }
 
 /**
@@ -360,5 +476,11 @@ export function sanitizeShareState(raw: unknown): ShareState {
     out.batchSize = Math.min(BATCH_MAX, Math.max(BATCH_MIN, Math.round(r.batchSize)));
   }
   if (CADENCE_PROFILES.some((c) => c.id === r.profileId)) out.profileId = r.profileId as string;
+  if (JS_SCOPE_SCENARIOS.some((s) => s.id === r.scenarioId)) out.scenarioId = r.scenarioId as string;
+  const custom = r.profileId === CUSTOM_PROFILE_ID ? sanitizeCustomProfile(r.custom) : undefined;
+  if (custom) {
+    out.custom = custom;
+    out.profileId = CUSTOM_PROFILE_ID;
+  }
   return out;
 }

@@ -4,6 +4,7 @@ import {
   CADENCE_PROFILES,
   analyzeCommitCadence,
   computeBlastRadius,
+  tensorShape,
 } from "../src/core/codePulseEngine";
 
 describe("code-pulse-ext engine", () => {
@@ -18,7 +19,7 @@ describe("code-pulse-ext engine", () => {
 
   it("recalculates TensorFlow layer tensor shapes dynamically by batch size", () => {
     const tf = BLAST_PRESETS.find((p) => p.id === "tensorflow-graph")!;
-    expect(tf.nodes[0].shapeFormula?.(32)).toBe("[32, 512, 1024]");
+    expect(tensorShape(tf.nodes[0], 32)).toBe("[32, 512, 1024]");
   });
 
   it("flags 996 crunch profiles with significantly higher burnout risk than healthy async teams", () => {
