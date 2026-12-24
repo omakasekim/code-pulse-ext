@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "code-pulse-ext — Aether Visual Developer Overlay",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Counts the distinct GitHub repositories that a README links to, and opens the code-pulse-ext workbench",
   "permissions": [
     "storage"
