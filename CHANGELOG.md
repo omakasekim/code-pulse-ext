@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.0] - 2026-12-24
 
 ### Added
 - The command line tool now does something: `blast FILE` lists the JavaScript or TypeScript files that import a file, directly or through others, and `cadence` computes the 7 x 24 commit hours, bus factor and burnout score of a repository. Before, it printed the branch name and a link. The import scanner agrees with the TypeScript parser on 4,900 files with 13,300 imports.
