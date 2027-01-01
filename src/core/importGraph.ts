@@ -30,8 +30,8 @@ export function importedPaths(source: string): string[] {
 
 export const SOURCE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const EXTENSIONS = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
-// TypeScript lets "./a.js" mean "./a.ts".
-const WRITTEN_AS: Record<string, string[]> = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
+// TypeScript lets "./a.js" mean "./a.ts", or "./a.d.ts" when only the types are in the project.
+const WRITTEN_AS: Record<string, string[]> = { ".js": [".ts", ".tsx", ".d.ts", ".jsx"], ".jsx": [".tsx", ".ts", ".d.ts"], ".mjs": [".mts", ".d.mts"], ".cjs": [".cts", ".d.cts"] };
 
 function join(folder: string, path: string): string | null {
   const parts = folder === "" ? [] : folder.split("/");
@@ -54,6 +54,18 @@ export function resolveImport(from: string, path: string, files: ReadonlySet<str
   return candidates.find((c) => files.has(c)) ?? null;
 }
 
+/** "a.js" and the "a.d.ts" beside it are one module: whoever imports it runs the one and is checked against the other. */
+function otherHalf(file: string, files: ReadonlySet<string>): string | undefined {
+  const types = /\.d\.([cm]?)ts$/.exec(file);
+  if (types) {
+    const stem = file.slice(0, types.index);
+    return [`.${types[1]}js`, ...(types[1] ? [] : [".jsx"])].map((e) => stem + e).find((f) => files.has(f));
+  }
+  const code = /\.([cm]?)jsx?$/.exec(file);
+  const declared = code && `${file.slice(0, code.index)}.d.${code[1]}ts`;
+  return declared && files.has(declared) ? declared : undefined;
+}
+
 export interface ImportGraph {
   nodes: Array<{ id: string; owner: string }>;
   /** From the imported file to the file that imports it: the direction in which a change spreads. */
@@ -70,8 +82,11 @@ export function buildImportGraph(sources: ReadonlyMap<string, string>): ImportGr
   for (const [file, source] of sources) {
     for (const path of importedPaths(source)) {
       const target = resolveImport(file, path, files);
-      if (target) graph.edges.push({ from: target, to: file });
-      else if (path.startsWith(".")) graph.unresolved++;
+      if (target) {
+        graph.edges.push({ from: target, to: file });
+        const other = otherHalf(target, files);
+        if (other) graph.edges.push({ from: other, to: file });
+      } else if (path.startsWith(".")) graph.unresolved++;
       else graph.bare++;
     }
   }

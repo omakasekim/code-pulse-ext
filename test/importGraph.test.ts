@@ -32,6 +32,20 @@ describe("import scanner", () => {
     expect(resolveImport("src/a.ts", "react", files)).toBeNull();
   });
 
+  it("finds declaration files behind a .js import", () => {
+    const files = new Set(["types.d.ts", "esm.d.mts", "view.jsx", "old.ts"]);
+    expect(resolveImport("a.ts", "./types.js", files)).toBe("types.d.ts");
+    expect(resolveImport("a.ts", "./esm.mjs", files)).toBe("esm.d.mts");
+    expect(resolveImport("a.ts", "./view.js", files)).toBe("view.jsx");
+    expect(resolveImport("a.ts", "./old.jsx", files)).toBe("old.ts");
+  });
+
+  it("a change in a script and in the declaration file beside it both reach the importer", () => {
+    const graph = buildImportGraph(new Map([["x.js", ""], ["x.d.ts", ""], ["y.mjs", ""], ["y.d.mts", ""], ["a.ts", 'import "./x"; import "./y.mjs"']]));
+    expect(graph.edges.map((e) => e.from).sort()).toEqual(["x.d.ts", "x.js", "y.d.mts", "y.mjs"]);
+    expect(graph.unresolved).toBe(0);
+  });
+
   it("points edges from the imported file to the importer and counts what it did not follow", () => {
     const graph = buildImportGraph(new Map([["a.ts", 'import "react"; import "./style.css"'], ["b.ts", 'import "./a"']]));
     expect(graph.edges).toEqual([{ from: "a.ts", to: "b.ts" }]);
