@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1] - 2027-01-02
+
+### Fixed
+- `blast` missed every importer of a script with a hand-written declaration file beside it (`x.js` and `x.d.ts`): only the declaration file was linked. A change in either file now reaches the importers.
+- `blast` did not resolve `./types.js` to `types.d.ts`, `./esm.mjs` to `esm.d.mts`, `./view.js` to `view.jsx` or `./old.jsx` to `old.ts`, and counted them as imports without a source file.
+- Extension: uploads and GitHub's own pages in a README (`user-attachments`, `codespaces`, `advisories` and others) counted as repositories. The switch in the popup changed only the tab in front; it now works in every open GitHub tab.
+
 ## [1.2.0] - 2026-12-24
 
 ### Added
